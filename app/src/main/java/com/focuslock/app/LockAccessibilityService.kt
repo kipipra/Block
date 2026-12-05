@@ -136,8 +136,11 @@ class LockAccessibilityService : AccessibilityService() {
     // Routines: check every 15 seconds that a due routine has really started its lock.
     private val routineTick = object : Runnable {
         override fun run() {
-            Routines.reconcile(this@LockAccessibilityService)
-            applyKick()
+            try {
+                Routines.reconcile(this@LockAccessibilityService)
+                applyKick()
+            } catch (_: Throwable) {
+            }
             handler.postDelayed(this, 15_000L)
         }
     }
@@ -231,13 +234,27 @@ class LockAccessibilityService : AccessibilityService() {
         val r = Runnable {
             enforce = null
             pendingLevel = -1
-            if (isLocked()) action()
+            if (isLocked()) {
+                try {
+                    action()
+                } catch (_: Throwable) {
+                }
+            }
         }
         enforce = r
         handler.postDelayed(r, wait)
     }
 
+    // Any uncaught error inside an accessibility service makes Android switch it off, so every entry
+    // point is wrapped: a problem on one event is skipped instead of killing the service.
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        try {
+            handleEvent(event)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleEvent(event: AccessibilityEvent?) {
         if (!isLocked()) return
         if (kickRequested) applyKick()
         val pkg = event?.packageName?.toString() ?: return
@@ -248,9 +265,10 @@ class LockAccessibilityService : AccessibilityService() {
         }
         // Someone is trying to uninstall FORTIS (or switch off its device admin) during a lock:
         // switch the screen off at once. This is checked before anything else, even for allowed apps.
-        if (looksLikeUninstallAttempt(pkg, event)) {
+        val uLevel = uninstallLevel(pkg, event)
+        if (uLevel > 0) {
             lastBlocked = "$pkg (uninstall attempt)"
-            blockUninstall()
+            blockUninstall(uLevel)
             return
         }
 
@@ -379,24 +397,25 @@ class LockAccessibilityService : AccessibilityService() {
 
     private var lastUninstallBlockAt = 0L
 
-    private val UNINSTALL_CLASS = listOf("uninstall", "deviceadmin", "deviceadmins", "installedappdetails", "appinfo", "applicationinfo")
-
-    private fun looksLikeUninstallAttempt(pkg: String, event: AccessibilityEvent): Boolean {
+    /** 2 = real uninstall / device-admin screen (switch the screen off), 1 = app info page (just go home), 0 = fine. */
+    private fun uninstallLevel(pkg: String, event: AccessibilityEvent): Int {
         val cls = event.className?.toString()?.lowercase(Locale.ROOT) ?: ""
         val text = event.text.joinToString(" ").lowercase(Locale.ROOT)
         val appName = getString(R.string.app_name).lowercase(Locale.ROOT)
 
-        // The system "Uninstall?" dialog / progress screen (Google, AOSP and most phone makers).
-        if (pkg.contains("packageinstaller") && cls.contains("uninstall")) return true
-        // Settings: app info page, device admin list / details, uninstall screens.
-        if (pkg.contains("settings") && UNINSTALL_CLASS.any { cls.contains(it) }) return true
+        // The system "Uninstall?" dialog / progress screen.
+        if (pkg.contains("packageinstaller") && cls.contains("uninstall")) return 2
+        // Settings: device admin list / details and uninstall screens.
+        if (pkg == "com.android.settings" && (cls.contains("deviceadmin") || cls.contains("uninstall"))) return 2
         // Launcher or any other window that shows an "Uninstall FORTIS" prompt.
-        if (text.contains("uninstall") && text.contains(appName)) return true
-        return false
+        if (text.contains("uninstall") && text.contains(appName)) return 2
+        // App info page: the normal block already sends the person home.
+        if (pkg == "com.android.settings" && cls.contains("installedappdetails")) return 1
+        return 0
     }
 
-    /** Sends the user home, then switches the screen off so the uninstall cannot go on. */
-    private fun blockUninstall() {
+    /** Sends the user home, then (for a real uninstall attempt) switches the screen off. */
+    private fun blockUninstall(level: Int) {
         val now = SystemClock.uptimeMillis()
         if (now - lastUninstallBlockAt < 700L) return
         lastUninstallBlockAt = now
@@ -405,12 +424,21 @@ class LockAccessibilityService : AccessibilityService() {
         performGlobalAction(GLOBAL_ACTION_BACK)
         performGlobalAction(GLOBAL_ACTION_HOME)
         showOverlay()
-        handler.postDelayed({ if (isLocked()) screenOff() }, 80L)
+        if (level < 2) return
+        handler.postDelayed({
+            try {
+                if (isLocked()) screenOff()
+            } catch (_: Throwable) {
+            }
+        }, 80L)
         // Once more in case the person unlocked quickly and the dialog is still there.
         handler.postDelayed({
-            if (isLocked()) {
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                showOverlay()
+            try {
+                if (isLocked()) {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    showOverlay()
+                }
+            } catch (_: Throwable) {
             }
         }, 900L)
     }
