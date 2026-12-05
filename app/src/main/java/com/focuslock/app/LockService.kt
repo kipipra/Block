@@ -3,7 +3,10 @@ package com.focuslock.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
+import android.provider.Settings
 import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
@@ -22,6 +25,7 @@ class LockService : Service() {
                 onLockFinished()
                 return
             }
+            checkAccessibility()
             val left = LockAccessibilityService.lockEndTime - System.currentTimeMillis()
             handler.postDelayed(this, left.coerceIn(50L, 1000L))
         }
@@ -35,6 +39,45 @@ class LockService : Service() {
         handler.removeCallbacks(ticker)
         handler.post(ticker)
         return START_STICKY
+    }
+
+    private var lastCheck = 0L
+    private val warnId = 43
+
+    /** If Android switched the accessibility service off during a lock, tell the person right away. */
+    private fun checkAccessibility() {
+        val now = System.currentTimeMillis()
+        if (now - lastCheck < 4000L) return
+        lastCheck = now
+        try {
+            val me = ComponentName(this, LockAccessibilityService::class.java)
+            val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            val on = enabled.split(":").any { ComponentName.unflattenFromString(it) == me }
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            if (on) {
+                nm.cancel(warnId)
+                return
+            }
+            nm.createNotificationChannel(
+                NotificationChannel("warn_channel", "Lock warnings", NotificationManager.IMPORTANCE_HIGH)
+            )
+            val pi = PendingIntent.getActivity(
+                this, 0,
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            nm.notify(
+                warnId,
+                Notification.Builder(this, "warn_channel")
+                    .setContentTitle("FORTIS accessibility is OFF")
+                    .setContentText("Tap to turn it back on. The lock is not protecting your phone.")
+                    .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build()
+            )
+        } catch (_: Throwable) {
+        }
     }
 
     private fun onLockFinished() {
