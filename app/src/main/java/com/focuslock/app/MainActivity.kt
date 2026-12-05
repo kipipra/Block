@@ -929,8 +929,29 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
+        if (!LockAdminReceiver.isActive(this)) {
+            requestDeviceAdmin()
+            return
+        }
         if (minutes <= 0) return
         showConfirm()
+    }
+
+    /** Device admin stops a normal uninstall and lets FORTIS switch the screen off if someone tries. */
+    private fun requestDeviceAdmin() {
+        Toast.makeText(this, "Activate FORTIS as device admin so it cannot be uninstalled while locked.", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(
+                Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, LockAdminReceiver.component(this))
+                    .putExtra(
+                        android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        "Needed so FORTIS cannot be uninstalled while your phone is locked."
+                    )
+            )
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+        }
     }
 
     private fun showConfirm() {
