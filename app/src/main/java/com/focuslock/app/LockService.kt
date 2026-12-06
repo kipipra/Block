@@ -58,6 +58,14 @@ class LockService : Service() {
                 nm.cancel(warnId)
                 return
             }
+            // If WRITE_SECURE_SETTINGS was granted once through adb, switch it back on by ourselves.
+            if (checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                val flat = me.flattenToString()
+                val list = if (enabled.isBlank()) flat else "$enabled:$flat"
+                Settings.Secure.putString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list)
+                Settings.Secure.putInt(contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                return
+            }
             nm.createNotificationChannel(
                 NotificationChannel("warn_channel", "Lock warnings", NotificationManager.IMPORTANCE_HIGH)
             )
