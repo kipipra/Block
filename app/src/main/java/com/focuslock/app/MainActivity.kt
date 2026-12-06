@@ -933,8 +933,32 @@ class MainActivity : Activity() {
             requestDeviceAdmin()
             return
         }
+        if (!ignoresBatteryOptimization()) {
+            val ui = getSharedPreferences("focuslock_ui", MODE_PRIVATE)
+            if (!ui.getBoolean("batteryAsked", false)) {
+                ui.edit().putBoolean("batteryAsked", true).apply()
+                requestBatteryExemption()
+                return
+            }
+        }
         if (minutes <= 0) return
         showConfirm()
+    }
+
+    private fun ignoresBatteryOptimization(): Boolean =
+        (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    /** Stops the phone's battery saver from killing FORTIS (and switching its accessibility off) when the screen sleeps. */
+    private fun requestBatteryExemption() {
+        Toast.makeText(this, "Tap Allow so the phone does not switch FORTIS off when the screen sleeps.", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(android.net.Uri.parse("package:$packageName"))
+            )
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
     }
 
     /** Device admin stops a normal uninstall and lets FORTIS switch the screen off if someone tries. */
